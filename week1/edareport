@@ -1,0 +1,16 @@
+project_category là categorical
+Integer-Categorical hầu hết các cột đều nên sử dụng numeric, không phải categorical
+lines_added_total	Tổng số dòng được thêm, bỏ qua tệp khóa phiên bản thư viện (lockfile) và tệp sinh ra khi build.
+lines_deleted_total	Tổng số dòng bị xóa, áp dụng cùng quy tắc loại tệp như trên.
+churn_ratio	Tỷ lệ số dòng bị xóa chia cho số dòng được thêm. Tỷ lệ cao cho thấy lượng xóa lớn so với lượng thêm, có thể phản ánh việc sửa đi sửa lại nhiều.
+Theo trực giác:
+Thì thời gian commit ảnh hưởng nặng bởi các yếu tố:
+- lines_added_total
+- lines_deleted_total
+- churn_ratio
+Các yếu tố chủ yếu là nhiễu?:
+load_time_ms
+median_line_per_commit
+lang
+pct lang
+weekend

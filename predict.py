@@ -4,7 +4,6 @@ import json
 import numpy as np
 import pandas as pd
 from catboost import CatBoostRegressor
-from xgboost import XGBRegressor
 
 LABEL_COLS = ["project_id", "hours_spent", "log_hours", "hours_bucket"]
 DROP_COLS = [
@@ -60,7 +59,6 @@ def feature_sets(data):
     selected = pd.concat([raw, engineered(raw)], axis = 1)
     return {
         "compact": selected.drop(columns=DROP_COLS, errors="ignore"),
-        "selected": selected,
     }
 
 
@@ -99,15 +97,7 @@ T_cat, _ = model_input(
 )
 pred_cat = np.clip(cat.predict(T_cat), schema["log_floor"], schema["log_cap"])
 
-xgb = XGBRegressor(enable_categorical=True, n_jobs=4)
-xgb.load_model(str(ROOT / "xgboost.ubj"))
-T_xgb, _ = model_input(
-    features[schema["xgb"]["feature_set"]][schema["xgb"]["columns"]],
-    "xgb", schema["xgb"]["category_cols"], schema["xgb"]["categories"]
-)
-pred_xgb = np.clip(xgb.predict(T_xgb), schema["log_floor"], schema["log_cap"])
-
-pred = 0.5 * pred_cat + 0.5 * pred_xgb
+pred = pred_cat
 
 submission = pd.DataFrame({
     "project_id": test["project_id"],

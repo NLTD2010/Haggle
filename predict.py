@@ -1,9 +1,10 @@
+from pathlib import Path
+import json
+
 import numpy as np
 import pandas as pd
-import joblib
-
-artifacts = joblib.load("models.pkl")
-test = pd.read_csv("test.csv")
+from catboost import CatBoostRegressor
+from xgboost import XGBRegressor
 
 LABEL_COLS = ["project_id", "hours_spent", "log_hours", "hours_bucket"]
 DROP_COLS = [
@@ -33,8 +34,8 @@ def engineered(raw):
         "log_loc_log_commits": log_loc * log_commits,
         "has_readme": raw["readme_word_count"].gt(0),
 
-        "commits_per_active_day": ratio(raw["num_commits"], raw["active_commit_days"]),
-        "lines_of_code_per_file": ratio(raw["lines_of_code"], raw["num_source_files"]),
+        "commits_per_active_day": raw["num_commits"] / (raw["active_commit_days"] + 1),
+        "lines_of_code_per_file": raw["lines_of_code"] / (raw["num_source_files"] + 1),
         "readme_words_per_1000_code_lines": ratio(1000 * raw["readme_word_count"], raw["lines_of_code"]),
         "commits_per_author": ratio(raw["num_commits"], raw["num_commit_authors"]),
         "largest_commit_share": ratio(raw["max_lines_in_one_commit"], changed),
@@ -58,110 +59,59 @@ def feature_sets(data):
     raw = data.drop(columns = LABEL_COLS, errors = "ignore")
     selected = pd.concat([raw, engineered(raw)], axis = 1)
     return {
-        'raw': raw,
-        'selected': selected,
-        'compact': selected.drop(columns = DROP_COLS, errors = 'ignore')
+        "compact": selected.drop(columns=DROP_COLS, errors="ignore"),
+        "selected": selected,
     }
-def model_input(frame, family, category_cols=None):
+
+
+def model_input(frame, family, category_cols=None, categories=None):
     df_tmp = frame.copy()
     if category_cols is None:
-        category_cols = df_tmp.select_dtypes(include=['object', 'string', 'category', 'bool']).columns.tolist()
+        category_cols = df_tmp.select_dtypes(include=["object", "string", "category", "bool"]).columns.tolist()
 
-    num_cols = df_tmp.columns.difference(category_cols)
-    df_tmp[num_cols] = df_tmp[num_cols].astype("float64")
+    num_cols = df_tmp.columns.difference(category_cols, sort=False)
+    df_tmp[num_cols] = df_tmp[num_cols].astype("float64").replace([np.inf, -np.inf], np.nan)
 
-    if family == "catboost":
-        df_tmp[category_cols] = df_tmp[category_cols].astype("string").fillna("__MISSING__").astype("object")
-    else:
-        df_tmp[category_cols] = df_tmp[category_cols].astype("string").astype("category")
+    for col in category_cols:
+        values = df_tmp[col].astype("string")
+        if family == "cat":
+            df_tmp[col] = values.fillna("__MISSING__").astype("object")
+        else:
+            levels = sorted(values.dropna().unique().tolist()) if categories is None else categories[col]
+            df_tmp[col] = pd.Categorical(values, categories=pd.Index(levels, dtype=object))
 
     return df_tmp, category_cols
 
-def linear_frame(frame, spec=None):
-    if spec is None:
-        cats = frame.select_dtypes(include=["object", "string", "category", "bool"]).columns.tolist()
-        nums = [c for c in frame.columns if c not in cats]
-        vals = frame[nums].astype(float)
-        spec = {
-            "cats": cats,
-            "nums": nums,
-            "log_cols": [c for c in nums if vals[c].min() >= 0 and vals[c].max() > 20],
-            "na_cols": [c for c in nums if vals[c].isna().any()]
-        }
 
-    out = pd.DataFrame(index=frame.index)
-    out[spec["nums"]] = frame[spec["nums"]].astype(float)
-    out[spec["log_cols"]] = np.log1p(out[spec["log_cols"]])
+ROOT = Path(__file__).resolve().parent
 
-    if spec["na_cols"]:
-        na_df = frame[spec["na_cols"]].isna().astype(float).add_suffix("_na")
-        out = pd.concat([out, na_df], axis=1)
+with (ROOT / "schema.json").open(encoding="utf-8") as f:
+    schema = json.load(f)
 
-    out[spec["cats"]] = frame[spec["cats"]].astype("string").fillna("__MISSING__").astype(str)
-    return out, spec
-
+test = pd.read_csv("test.csv")
 features = feature_sets(test)
 
-T_xgb, _ = model_input(
-    features["raw"], "xgboost", artifacts["xgb_cats"]
-)
-
+cat = CatBoostRegressor()
+cat.load_model(str(ROOT / "catboost.cbm"))
 T_cat, _ = model_input(
-    features["compact"], "catboost", artifacts["cat_cats"]
+    features[schema["cat"]["feature_set"]][schema["cat"]["columns"]],
+    "cat", schema["cat"]["category_cols"]
 )
+pred_cat = np.clip(cat.predict(T_cat), schema["log_floor"], schema["log_cap"])
 
-T_linear, _ = linear_frame(
-    features["selected"], artifacts["lin_spec"]
+xgb = XGBRegressor(enable_categorical=True, n_jobs=4)
+xgb.load_model(str(ROOT / "xgboost.ubj"))
+T_xgb, _ = model_input(
+    features[schema["xgb"]["feature_set"]][schema["xgb"]["columns"]],
+    "xgb", schema["xgb"]["category_cols"], schema["xgb"]["categories"]
 )
+pred_xgb = np.clip(xgb.predict(T_xgb), schema["log_floor"], schema["log_cap"])
 
-T_xgb = T_xgb[artifacts["xgb_columns"]]
-T_cat = T_cat[artifacts["cat_columns"]]
-
-T_xgb = T_xgb.astype(artifacts["xgb_dtypes"])
-T_linear = artifacts["preprocessor"].transform(T_linear)
-
-def ensemble_predict(models, X):
-    preds = [model.predict(X) for model in models]
-    preds = np.clip(preds, np.log1p(0.1), np.log1p(140.7))
-    return np.mean(preds, axis=0)
-
-pred_xgb = ensemble_predict(artifacts["xgb"], T_xgb)
-pred_cat = ensemble_predict(artifacts["cat"], T_cat)
-pred_mlp = ensemble_predict(artifacts["mlp"], T_linear)
-pred_ridge = ensemble_predict([artifacts["ridge"]], T_linear)
-
-predictions = np.column_stack([
-    pred_xgb,
-    pred_cat,
-    pred_mlp,
-    pred_ridge
-])
-
-pred = predictions @ artifacts["weights"]
-pred += artifacts["intercept"]
-
-raw_test, _ = linear_frame(
-    features["raw"], artifacts["raw_spec"]
-)
-
-Z_test = artifacts["embedder"].transform(raw_test)
-
-dist, idx = artifacts["nn"].kneighbors(Z_test)
-
-dist = dist.ravel()
-idx = idx.ravel()
-
-pred = np.where(
-    dist <= 1,
-    0.3 * pred + 0.7 * artifacts["y"][idx],
-    pred
-)
-
-pred = np.clip(pred, np.log1p(0.1), np.log1p(140.7))
+pred = 0.5 * pred_cat + 0.5 * pred_xgb
 
 submission = pd.DataFrame({
     "project_id": test["project_id"],
-    "hours_spent": np.expm1(pred)
+    "hours_spent": np.expm1(np.clip(pred, schema["log_floor"], schema["log_cap"]))
 })
 
 submission.to_csv("predictions.csv", index=False)

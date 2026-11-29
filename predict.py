@@ -1,6 +1,9 @@
 import os
 
 os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["OMP_NUM_THREADS"] = "2"
+os.environ["MKL_NUM_THREADS"] = "2"
+
 import torch
 import pandas as pd
 from tabicl import TabICLRegressor
@@ -19,31 +22,25 @@ X_train[num_cols] = X_train[num_cols].astype(np.float32)
 X_test[num_cols] = X_test[num_cols].astype(np.float32)
 
 y_train = y_train.astype(np.float32)
+del df_train
+gc.collect()
 
 regressor = TabICLRegressor(
     model_path="tabicl-regressor-v2-bf16.ckpt",
     allow_auto_download=False,
+    n_estimators=2,
     kv_cache=False,
     device="cpu",
+    n_jobs=2,
     use_amp=False,
     batch_size=1,
-    offload_mode="auto",
+    offload_mode="cpu",
 )
 
 regressor.fit(X_train, y_train)
 
-
-chunk_size = 100
-preds = []
-
 with torch.inference_mode():
-    for i in range(0, len(X_test), chunk_size):
-        X_chunk = X_test.iloc[i : i + chunk_size]
-        chunk_pred = regressor.predict(X_chunk)
-        preds.append(chunk_pred)
-        gc.collect()
-
-y_pred = np.concatenate(preds, axis=0)
+    y_pred = regressor.predict(X_test)
 
 submission = pd.DataFrame({
     "project_id": df_test["project_id"],

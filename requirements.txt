@@ -3,3 +3,10 @@ pandas
 catboost
 xgboost>=3.1
 scikit-learn
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+torch
+tabicl
+pandas
+scikit-learn
+huggingface-hub

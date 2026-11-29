@@ -225,3 +225,5 @@ __marimo__/
 # Hackclub
 *.csv
 *autoviz*
+tabicl-regressor-v2-20260212.ckpt
+tabicl-regressor-v2-fp16.ckpt

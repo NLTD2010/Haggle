@@ -13,6 +13,12 @@ df_test = pd.read_csv("test.csv")
 X_train, y_train = df_train.drop(columns=LABEL_COLS, errors = 'ignore'), df_train["hours_spent"]
 X_test = df_test.drop(columns=LABEL_COLS, errors = 'ignore')
 
+num_cols = X_train.select_dtypes(include=["number"]).columns
+
+X_train[num_cols] = X_train[num_cols].astype(np.float32)
+X_test[num_cols] = X_test[num_cols].astype(np.float32)
+
+y_train = y_train.astype(np.float32)
 
 regressor = TabICLRegressor(
     model_path="tabicl-regressor-v2-bf16.ckpt",
@@ -27,7 +33,7 @@ regressor = TabICLRegressor(
 regressor.fit(X_train, y_train)
 
 
-chunk_size = 50
+chunk_size = 100
 preds = []
 
 with torch.inference_mode():

@@ -3,7 +3,7 @@ import json
 
 import numpy as np
 import pandas as pd
-from catboost import CatBoostRegressor
+from xgboost import XGBRegressor
 
 LABEL_COLS = ["project_id", "hours_spent", "log_hours", "hours_bucket"]
 DROP_COLS = [
@@ -58,7 +58,7 @@ def feature_sets(data):
     raw = data.drop(columns = LABEL_COLS, errors = "ignore")
     selected = pd.concat([raw, engineered(raw)], axis = 1)
     return {
-        "compact": selected.drop(columns=DROP_COLS, errors="ignore"),
+        "selected": selected,
     }
 
 
@@ -89,15 +89,15 @@ with (ROOT / "schema.json").open(encoding="utf-8") as f:
 test = pd.read_csv("test.csv")
 features = feature_sets(test)
 
-cat = CatBoostRegressor()
-cat.load_model(str(ROOT / "catboost.cbm"))
-T_cat, _ = model_input(
-    features[schema["cat"]["feature_set"]][schema["cat"]["columns"]],
-    "cat", schema["cat"]["category_cols"]
+xgb = XGBRegressor()
+xgb.load_model(str(ROOT / "xgboost.ubj"))
+T_xgb, _ = model_input(
+    features[schema["xgb"]["feature_set"]][schema["xgb"]["columns"]],
+    "xgb", schema["xgb"]["category_cols"], schema["xgb"]["categories"]
 )
-pred_cat = np.clip(cat.predict(T_cat), schema["log_floor"], schema["log_cap"])
+pred_xgb = np.clip(xgb.predict(T_xgb), schema["log_floor"], schema["log_cap"])
 
-pred = pred_cat
+pred = pred_xgb
 
 submission = pd.DataFrame({
     "project_id": test["project_id"],

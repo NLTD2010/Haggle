@@ -21,7 +21,7 @@ num_cols = X_train.select_dtypes(include=["number"]).columns
 X_train[num_cols] = X_train[num_cols].astype(np.float32)
 X_test[num_cols] = X_test[num_cols].astype(np.float32)
 
-y_train = y_train.astype(np.float32)
+y_train = np.log1p(y_train).astype(np.float32)
 del df_train
 gc.collect()
 
@@ -44,6 +44,6 @@ with torch.inference_mode():
 
 submission = pd.DataFrame({
     "project_id": df_test["project_id"],
-    "hours_spent": np.clip(y_pred, 0.01, 140.7)
+    "hours_spent": np.clip(np.expm1(y_pred), 0.01, 140.7)
 })
 submission.to_csv("predictions.csv", index=False)

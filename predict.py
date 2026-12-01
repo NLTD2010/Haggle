@@ -48,6 +48,13 @@ regressor.fit(X_train, y_train)
 with torch.inference_mode():
     y_pred = regressor.predict(X_test)
 
+SHIFT = -0.1
+SCALE = 1.0
+CENTER = float(y_train.mean())
+
+y_pred = y_pred + SHIFT
+y_pred = CENTER + SCALE * (y_pred - CENTER)
+
 submission = pd.DataFrame({
     "project_id": df_test["project_id"],
     "hours_spent": np.clip(np.expm1(y_pred), 0.01, 140.7)
